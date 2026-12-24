@@ -1,13 +1,13 @@
 on:
   push:
     branches:
-    - main
+    - checks
     - test-msys2
     tags:
     - '!*'
   pull_request:
     branches:
-    - main
+    - checks
 
 permissions:
   contents: read

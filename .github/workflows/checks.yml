@@ -1,0 +1,51 @@
+name: checks
+on: { push: { branches: [checks] } }
+permissions: { contents: read }
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: hdri-gcc, conf: "", cc: gcc, cflags: "-O2 -g", part: compare }
+          - { name: hdri-clang, conf: "", cc: clang, cflags: "-O2 -g", part: compare }
+          - { name: q16-gcc, conf: "--enable-hdri=no", cc: gcc, cflags: "-O2 -g", part: compare }
+          - { name: q8-gcc, conf: "--enable-hdri=no --with-quantum-depth=8", cc: gcc, cflags: "-O2 -g", part: compare }
+          - { name: time-hdri, conf: "", cc: gcc, cflags: "-O2 -g", part: time }
+          - { name: time-q16, conf: "--enable-hdri=no", cc: gcc, cflags: "-O2 -g", part: time }
+          - { name: time-hdri-clang, conf: "", cc: clang, cflags: "-O2 -g", part: time }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: |
+          set -e
+          base=$(cat ci/base)
+          git worktree add ../base "$base"
+          mkdir -p ../o ../n
+          CONF="--disable-shared --disable-docs --without-perl --without-magick-plus-plus --with-quantum-depth=16 ${{ matrix.conf }}"
+          b() { (cd $1 && $2/configure $CONF CC="$4" CFLAGS="$3" > conf.log 2>&1 && make -j2 utilities/magick > make.log 2>&1) || { tail -30 $1/make.log; return 1; }; }
+          OLD="${{ matrix.cflags }}"; [ ${{ matrix.part }} = asan ] && OLD="-O2"
+          b ../o ../base "$OLD" ${{ matrix.cc }} & p=$!
+          NEWCC=${{ matrix.cc }}; [ ${{ matrix.part }} = asan ] && { NEWCC=/tmp/gccsan; printf '#!/bin/sh\nexec gcc -fsanitize=address,undefined "$@"\n' > $NEWCC; chmod +x $NEWCC; }
+          b ../n $PWD "${{ matrix.cflags }}" "$NEWCC"; wait $p
+          ../n/utilities/magick -version; grep -n 'morphology.c.*warning' ../n/make.log || true
+          cp ci/*.py ..
+      - if: matrix.part != 'time'
+        env: { ASAN_OPTIONS: detect_leaks=0, UBSAN_OPTIONS: "halt_on_error=0" }
+        run: |
+          cd ..; n=1500; [ ${{ matrix.part }} = asan ] && n=700
+          python3 compare.py $PWD/o/utilities/magick $PWD/n/utilities/magick ${{ strategy.job-index }} $n
+      - if: matrix.part == 'time'
+        run: lscpu | grep Model.name; cd .. && python3 timing.py $PWD/o/utilities/magick $PWD/n/utilities/magick
+      - if: matrix.name == 'hdri-gcc'
+        run: |
+          cd ..
+          t() { (cd $1 && SRCDIR=$GITHUB_WORKSPACE/tests srcdir=$GITHUB_WORKSPACE sh $GITHUB_WORKSPACE/tests/cli-morphology.tap); }
+          echo "== old"; t o; echo "== new"; t n
+          sed -i 's/n-i-1 : i\]/i : i]/' $GITHUB_WORKSPACE/MagickCore/morphology.c
+          make -C n -j4 utilities/magick > /dev/null 2>&1; echo "== kernel not reflected, must fail"; t n
+          sed -i 's/i : i\]/n-i-1 : i]/; s/if (run->first != run->last)/if (0)/' $GITHUB_WORKSPACE/MagickCore/morphology.c
+          make -C n -j4 utilities/magick > /dev/null 2>&1; echo "== second lookup dropped, must fail"; t n
