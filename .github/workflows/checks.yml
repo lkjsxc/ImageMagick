@@ -1,5 +1,5 @@
 name: checks
-on: { push: { branches: [checks] } }
+on: { push: { branches: [checks-asan] } }
 permissions: { contents: read }
 jobs:
   run:
@@ -9,13 +9,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: hdri-gcc, conf: "", cc: gcc, cflags: "-O2 -g", part: compare }
-          - { name: hdri-clang, conf: "", cc: clang, cflags: "-O2 -g", part: compare }
-          - { name: q16-gcc, conf: "--enable-hdri=no", cc: gcc, cflags: "-O2 -g", part: compare }
-          - { name: q8-gcc, conf: "--enable-hdri=no --with-quantum-depth=8", cc: gcc, cflags: "-O2 -g", part: compare }
-          - { name: time-hdri, conf: "", cc: gcc, cflags: "-O2 -g", part: time }
-          - { name: time-q16, conf: "--enable-hdri=no", cc: gcc, cflags: "-O2 -g", part: time }
-          - { name: time-hdri-clang, conf: "", cc: clang, cflags: "-O2 -g", part: time }
+          - { name: hdri-asan, conf: "", cc: gcc, cflags: "-O1 -g -fno-omit-frame-pointer", part: asan }
+          - { name: q16-asan, conf: "--enable-hdri=no", cc: gcc, cflags: "-O1 -g -fno-omit-frame-pointer", part: asan }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +32,7 @@ jobs:
         env: { ASAN_OPTIONS: detect_leaks=0, UBSAN_OPTIONS: "halt_on_error=0" }
         run: |
           cd ..; n=1500; [ ${{ matrix.part }} = asan ] && n=700
-          python3 compare.py $PWD/o/utilities/magick $PWD/n/utilities/magick ${{ strategy.job-index }} $n
+          python3 compare.py $PWD/o/utilities/magick $PWD/n/utilities/magick ${{ strategy.job-index }}7 $n
       - if: matrix.part == 'time'
         run: lscpu | grep Model.name; cd .. && python3 timing.py $PWD/o/utilities/magick $PWD/n/utilities/magick
       - if: matrix.name == 'hdri-gcc'
