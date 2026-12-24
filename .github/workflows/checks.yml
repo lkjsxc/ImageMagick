@@ -21,10 +21,10 @@ jobs:
           git worktree add ../base "$base"
           mkdir -p ../o ../n
           CONF="--disable-shared --disable-docs --without-perl --without-magick-plus-plus --with-quantum-depth=16 ${{ matrix.conf }}"
-          b() { (cd $1 && $2/configure $CONF CC="$4" CFLAGS="$3" > conf.log 2>&1 && make -j2 utilities/magick > make.log 2>&1) || { tail -30 $1/make.log; return 1; }; }
+          b() { (cd $1 && $2/configure $CONF CC="$4" $SANCXX CFLAGS="$3" > conf.log 2>&1 && make -j2 utilities/magick > make.log 2>&1) || { tail -30 $1/make.log; return 1; }; }
           OLD="${{ matrix.cflags }}"; [ ${{ matrix.part }} = asan ] && OLD="-O2"
           b ../o ../base "$OLD" ${{ matrix.cc }} & p=$!
-          NEWCC=${{ matrix.cc }}; [ ${{ matrix.part }} = asan ] && { NEWCC=/tmp/gccsan; printf '#!/bin/sh\nexec gcc -fsanitize=address,undefined "$@"\n' > $NEWCC; chmod +x $NEWCC; }
+          NEWCC=${{ matrix.cc }}; [ ${{ matrix.part }} = asan ] && { NEWCC=/tmp/gccsan; printf '#!/bin/sh\nexec gcc -fsanitize=address,undefined "$@"\n' > $NEWCC; sed s/gcc/g++/ $NEWCC > /tmp/gxxsan; chmod +x /tmp/g*san; export SANCXX="CXX=/tmp/gxxsan"; }
           b ../n $PWD "${{ matrix.cflags }}" "$NEWCC"; wait $p
           ../n/utilities/magick -version; grep -n 'morphology.c.*warning' ../n/make.log || true
           cp ci/*.py ..
